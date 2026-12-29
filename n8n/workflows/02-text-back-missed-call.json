@@ -1,0 +1,519 @@
+{
+  "id": "wfMissedCall0001",
+  "name": "Text back a missed call",
+  "description": "Sends one approved text when a forwarded call goes unanswered. Dedupe, opt-out and cooldown are decided atomically in SQL.",
+  "nodes": [
+    {
+      "id": "3acd72c5-67bc-5bad-8965-79f641881ee4",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "twilio-dial-result",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "9ade3ce6-6fa4-58c0-8b68-ae49ac16ed62"
+    },
+    {
+      "id": "d53eec81-3ea4-51d6-a565-a0f9d614ec58",
+      "name": "Load settings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM settings WHERE id = 1",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    },
+    {
+      "id": "790a520d-2c78-5822-8605-70a90f9c4f6b",
+      "name": "Build signing string",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0469a3de-f15b-528a-8e5f-de3f4b704ecb",
+              "name": "signing_string",
+              "type": "string",
+              "value": "={{ $json.public_url + '/webhook/twilio-dial-result' + Object.keys($('Webhook').first().json.body).sort().map(k => k + $('Webhook').first().json.body[k]).join('') }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c3ab604f-0c03-5230-a3bf-805d8903f74c",
+      "name": "Sign",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA1",
+        "value": "={{ $json.signing_string }}",
+        "dataPropertyName": "expected",
+        "encoding": "base64"
+      },
+      "credentials": {
+        "crypto": {
+          "id": "credTwilioHmac01",
+          "name": "Twilio auth token (HMAC)"
+        }
+      }
+    },
+    {
+      "id": "782a40be-40a3-50aa-a235-86d0953c4382",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a0cf87ed-89b9-561b-918d-212d74f527cc",
+              "leftValue": "={{ $json.expected === $('Webhook').first().json.headers['x-twilio-signature'] }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7eae722a-a8ec-5f92-869b-aa55710fae79",
+      "name": "Reject 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "invalid signature",
+        "options": {
+          "responseCode": 403,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "2b3ba9e6-879e-57f8-846a-f995ed455eb6",
+      "name": "Missed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "58955033-ecce-54b9-aa66-d27c62671b2e",
+              "leftValue": "={{ ['no-answer','busy','failed','canceled'].includes($('Webhook').first().json.body.DialCallStatus) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "9c5ecca0-cacd-5f3d-9bd9-1306d266efcc",
+      "name": "Hang up",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response/>",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/xml"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "7df3a943-e419-537e-8f5c-a81becc55b83",
+      "name": "Claim call",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT claim_missed_call($1, $2) AS decision",
+        "options": {
+          "queryReplacement": "={{ [$('Webhook').first().json.body.CallSid, $('Webhook').first().json.body.From || ''] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    },
+    {
+      "id": "bf7e7e54-6d43-5834-ba06-dce0f3e817c2",
+      "name": "Apologize to caller",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Say>Sorry we missed your call.</Say></Response>",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/xml"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "d45bfd77-ad75-54d2-89be-f5c746a9bdd4",
+      "name": "Send text?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e0b9bf7b-d5af-5ef2-9dc3-089dfa4b84c6",
+              "leftValue": "={{ $('Claim call').first().json.decision === 'send' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "422f9b87-aae3-536e-8654-d6f9ba2dc213",
+      "name": "Send text-back",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load settings').first().json.twilio_api_base }}/2010-04-01/Accounts/{{ $('Load settings').first().json.twilio_account_sid }}/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "From",
+              "value": "={{ $('Load settings').first().json.twilio_number }}"
+            },
+            {
+              "name": "To",
+              "value": "={{ $('Webhook').first().json.body.From }}"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $('Load settings').first().json.sms_template }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "credTwilioBasic1",
+          "name": "Twilio SID and token"
+        }
+      }
+    },
+    {
+      "id": "4afb0b34-37db-585a-8605-cf0813312d9d",
+      "name": "Mark sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2200,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE calls SET sms_status = 'sent', sms_sid = $2 WHERE call_sid = $1",
+        "options": {
+          "queryReplacement": "={{ [$('Webhook').first().json.body.CallSid, $json.sid] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    },
+    {
+      "id": "c3d3d92f-a41e-5dd9-81d1-5d22b40104b9",
+      "name": "Dead-letter failed send",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2200,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH u AS (UPDATE calls SET sms_status = 'failed' WHERE call_sid = $1 RETURNING call_sid) INSERT INTO dlq_events (source, ref, error, context) SELECT 'text_back', call_sid, $2, jsonb_build_object('caller', $3::text) FROM u",
+        "options": {
+          "queryReplacement": "={{ [$('Webhook').first().json.body.CallSid, String($json.error?.message || 'send failed'), $('Webhook').first().json.body.From] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Load settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load settings": {
+      "main": [
+        [
+          {
+            "node": "Build signing string",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build signing string": {
+      "main": [
+        [
+          {
+            "node": "Sign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Missed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject 403",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Missed?": {
+      "main": [
+        [
+          {
+            "node": "Claim call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Hang up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim call": {
+      "main": [
+        [
+          {
+            "node": "Apologize to caller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apologize to caller": {
+      "main": [
+        [
+          {
+            "node": "Send text?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send text?": {
+      "main": [
+        [
+          {
+            "node": "Send text-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send text-back": {
+      "main": [
+        [
+          {
+            "node": "Mark sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dead-letter failed send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wfUnhandledError"
+  }
+}

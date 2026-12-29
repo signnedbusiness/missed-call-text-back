@@ -2,6 +2,8 @@
 
 A caller who gets no answer receives a text right away. Their reply, or their silence, goes to the business owner. The waiting and retrying is done by a [Temporal](https://docs.temporal.io) Workflow, so a restart does not lose the follow-up.
 
+A second build of this flow on n8n and Postgres, with Twilio signature checks and STOP handling, is in [`n8n/`](n8n/README.md). It is tested against a mock only.
+
 **Status:** reference build. **SMS is faked** (written to the log). There is no phone provider or inbound webhook yet, and it has not been used with a real business.
 
 ## Data flow
