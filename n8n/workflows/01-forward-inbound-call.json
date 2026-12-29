@@ -1,0 +1,244 @@
+{
+  "id": "wfInboundCall001",
+  "name": "Forward inbound call",
+  "description": "Verifies Twilio, rings the owner, and asks Twilio to report the outcome so missed calls can be texted back.",
+  "nodes": [
+    {
+      "id": "bab5abbf-b66e-5753-a14b-a3a3ecc638d1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "twilio-voice",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "457d0daa-9542-5731-b158-aeb4f9e65797"
+    },
+    {
+      "id": "e69090b7-4758-59e5-a604-66ee629c034a",
+      "name": "Load settings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM settings WHERE id = 1",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    },
+    {
+      "id": "fed529e5-ba8f-5d26-8162-fd65921305af",
+      "name": "Build signing string",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "654419db-daa9-56fe-8c3e-ba16847cfa76",
+              "name": "signing_string",
+              "type": "string",
+              "value": "={{ $json.public_url + '/webhook/twilio-voice' + Object.keys($('Webhook').first().json.body).sort().map(k => k + $('Webhook').first().json.body[k]).join('') }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e1df1409-0e28-570d-bb7e-f9537ad0267a",
+      "name": "Sign",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA1",
+        "value": "={{ $json.signing_string }}",
+        "dataPropertyName": "expected",
+        "encoding": "base64"
+      },
+      "credentials": {
+        "crypto": {
+          "id": "credTwilioHmac01",
+          "name": "Twilio auth token (HMAC)"
+        }
+      }
+    },
+    {
+      "id": "99a7687e-282a-5fa1-ba29-7c71edbb266a",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a0cf87ed-89b9-561b-918d-212d74f527cc",
+              "leftValue": "={{ $json.expected === $('Webhook').first().json.headers['x-twilio-signature'] }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "393f3e7c-7028-532d-b838-2edd41187e2b",
+      "name": "Reject 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "invalid signature",
+        "options": {
+          "responseCode": 403,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "2f58cab2-1006-51d8-89ea-95e47a665112",
+      "name": "Ring the owner",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "=<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Dial timeout=\"{{ $('Load settings').first().json.ring_seconds }}\" action=\"{{ $('Load settings').first().json.public_url }}/webhook/twilio-dial-result\" method=\"POST\"><Number>{{ $('Load settings').first().json.owner_phone }}</Number></Dial></Response>",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/xml"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Load settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load settings": {
+      "main": [
+        [
+          {
+            "node": "Build signing string",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build signing string": {
+      "main": [
+        [
+          {
+            "node": "Sign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Ring the owner",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject 403",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wfUnhandledError"
+  }
+}

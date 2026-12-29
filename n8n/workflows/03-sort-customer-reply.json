@@ -1,0 +1,546 @@
+{
+  "id": "wfSmsReply000001",
+  "name": "Sort a customer reply",
+  "description": "Handles STOP/START, sorts replies with Claude, and alerts the owner. The model only labels; a person answers every customer.",
+  "nodes": [
+    {
+      "id": "2f910087-58ac-5366-8a50-a705fbee7769",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "twilio-sms",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "d9d0d702-20b0-56ab-9ab4-27c30699f5ed"
+    },
+    {
+      "id": "2f44ab14-7570-57dc-bc2b-a99a1bf735c8",
+      "name": "Load settings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM settings WHERE id = 1",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    },
+    {
+      "id": "6e9a1a70-4f39-5198-9560-ad7af8ecb459",
+      "name": "Build signing string",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b81d17e3-4ad9-54f9-8c7d-5bf38ae7c376",
+              "name": "signing_string",
+              "type": "string",
+              "value": "={{ $json.public_url + '/webhook/twilio-sms' + Object.keys($('Webhook').first().json.body).sort().map(k => k + $('Webhook').first().json.body[k]).join('') }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0b8bf184-6477-50d0-87f5-9c42dda71393",
+      "name": "Sign",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA1",
+        "value": "={{ $json.signing_string }}",
+        "dataPropertyName": "expected",
+        "encoding": "base64"
+      },
+      "credentials": {
+        "crypto": {
+          "id": "credTwilioHmac01",
+          "name": "Twilio auth token (HMAC)"
+        }
+      }
+    },
+    {
+      "id": "692685c0-97ea-5610-8e4d-b51d9463b8c9",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a0cf87ed-89b9-561b-918d-212d74f527cc",
+              "leftValue": "={{ $json.expected === $('Webhook').first().json.headers['x-twilio-signature'] }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5520b5cd-018f-54d7-b15a-55b30c9830d5",
+      "name": "Reject 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "invalid signature",
+        "options": {
+          "responseCode": 403,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "07a8f0df-ffd7-5067-a52a-c1d66a41751b",
+      "name": "Claim message",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT claim_inbound_sms($1, $2, $3) AS kind",
+        "options": {
+          "queryReplacement": "={{ [$('Webhook').first().json.body.MessageSid, $('Webhook').first().json.body.From, $('Webhook').first().json.body.Body || ''] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    },
+    {
+      "id": "6430b004-85f2-5575-a390-34cec4419529",
+      "name": "Acknowledge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response/>",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/xml"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "20cbdf18-6b33-5fe3-9ef6-43f74a36a59b",
+      "name": "Needs sorting?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d06830de-2ef2-5ed9-a1bf-92af75d423b9",
+              "leftValue": "={{ $('Claim message').first().json.kind === 'classify' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e767a73a-3d7c-5406-b565-07fa7cac3e97",
+      "name": "Classify reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load settings').first().json.anthropic_api_base }}/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$('Load settings').first().json.classifier_request, messages: [{ role: 'user', content: String($('Webhook').first().json.body.Body).slice(0, 1000) }] }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "credAnthropic001",
+          "name": "Anthropic x-api-key"
+        }
+      }
+    },
+    {
+      "id": "ee3e9b67-84e8-508f-8caf-c062dc212b82",
+      "name": "Validate label",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e242681a-dcaf-5f46-9914-f75a73e33d1a",
+              "name": "category",
+              "type": "string",
+              "value": "={{ (() => { try { const c = JSON.parse($json.content.find(b => b.type === 'text').text).category; return $json.stop_reason === 'end_turn' && ['urgent','quote','other'].includes(c) ? c : 'needs_human'; } catch (e) { return 'needs_human'; } })() }}"
+            },
+            {
+              "id": "bf849b81-0fd4-5d51-b749-f1c379986ea0",
+              "name": "detail",
+              "type": "string",
+              "value": "={{ $json.error ? 'classifier call failed: ' + String($json.error.message || $json.error) : 'unusable classifier output, stop_reason=' + String($json.stop_reason) }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "267918a2-23c0-5b97-952f-c5c9d6d0fc38",
+      "name": "Save label",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT save_category($1, $2, $3) AS category",
+        "options": {
+          "queryReplacement": "={{ [$('Webhook').first().json.body.MessageSid, $json.category, $json.detail] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    },
+    {
+      "id": "06db6703-b961-52f5-a6b3-11d7493fe18c",
+      "name": "Alert owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Load settings').first().json.twilio_api_base }}/2010-04-01/Accounts/{{ $('Load settings').first().json.twilio_account_sid }}/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "From",
+              "value": "={{ $('Load settings').first().json.twilio_number }}"
+            },
+            {
+              "name": "To",
+              "value": "={{ $('Load settings').first().json.owner_phone }}"
+            },
+            {
+              "name": "Body",
+              "value": "={{ '[' + $json.category.toUpperCase().replace('_', ' ') + '] ' + $('Webhook').first().json.body.From + ': ' + String($('Webhook').first().json.body.Body).slice(0, 300) }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "credTwilioBasic1",
+          "name": "Twilio SID and token"
+        }
+      }
+    },
+    {
+      "id": "077d64fe-b059-5811-a579-d87d1be403bf",
+      "name": "Dead-letter failed alert",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2640,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO dlq_events (source, ref, error, context) VALUES ('owner_alert', $1, $2, jsonb_build_object('sender', $3::text, 'body', $4::text))",
+        "options": {
+          "queryReplacement": "={{ [$('Webhook').first().json.body.MessageSid, String($json.error?.message || 'send failed'), $('Webhook').first().json.body.From, $('Webhook').first().json.body.Body || ''] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Load settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load settings": {
+      "main": [
+        [
+          {
+            "node": "Build signing string",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build signing string": {
+      "main": [
+        [
+          {
+            "node": "Sign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Claim message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject 403",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim message": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge": {
+      "main": [
+        [
+          {
+            "node": "Needs sorting?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs sorting?": {
+      "main": [
+        [
+          {
+            "node": "Classify reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify reply": {
+      "main": [
+        [
+          {
+            "node": "Validate label",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Validate label",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate label": {
+      "main": [
+        [
+          {
+            "node": "Save label",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save label": {
+      "main": [
+        [
+          {
+            "node": "Alert owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert owner": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Dead-letter failed alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wfUnhandledError"
+  }
+}

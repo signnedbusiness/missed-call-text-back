@@ -1,0 +1,58 @@
+{
+  "id": "wfUnhandledError",
+  "name": "Record unhandled errors",
+  "description": "Error workflow for the others: turns a crash into a dead-letter row.",
+  "nodes": [
+    {
+      "id": "8006dad4-055b-5dfa-87c8-e48b7b2e85ed",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d0886c57-8ee2-5e04-8fac-f81dee5e165b",
+      "name": "Record crash",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO dlq_events (source, ref, error) VALUES ('unhandled', $1, $2)",
+        "options": {
+          "queryReplacement": "={{ [String($json.execution?.id || 'trigger'), String($json.workflow?.name) + ': ' + String($json.execution?.error?.message || $json.trigger?.error?.message || 'unknown error')] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Record crash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,165 @@
+{
+  "id": "wfAlerter0000001",
+  "name": "Alert on dead-letter events",
+  "description": "Every failure path only writes a row; this workflow alerts on it and retries until the alert is accepted.",
+  "nodes": [
+    {
+      "id": "7b2e5d70-6abd-5dfc-aca0-cabc0c0efe71",
+      "name": "Every 20 seconds",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 20
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e9db83af-8b4c-5894-84d3-de07310fb5b2",
+      "name": "Sweep stuck work",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT sweep_stuck() AS swept",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    },
+    {
+      "id": "6a218a59-4630-5e6f-85d1-e26274cb8990",
+      "name": "Unalerted rows",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT d.id, d.source, d.ref, d.error, s.business_name, s.alert_webhook_url FROM dlq_events d CROSS JOIN settings s WHERE d.alerted_at IS NULL ORDER BY d.id LIMIT 20",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    },
+    {
+      "id": "934e4c7e-69f5-5100-928a-a5fad685a68f",
+      "name": "Send alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.alert_webhook_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.business_name + ' failure #' + $json.id + ' [' + $json.source + '] ' + $json.error, content: $json.business_name + ' failure #' + $json.id + ' [' + $json.source + '] ' + $json.error }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "a1688f2d-f1af-557b-a231-485458c1d1ef",
+      "name": "Mark alerted",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE dlq_events SET alerted_at = now() WHERE id = $1",
+        "options": {
+          "queryReplacement": "={{ [$('Unalerted rows').item.json.id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "credPostgres0001",
+          "name": "App Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 20 seconds": {
+      "main": [
+        [
+          {
+            "node": "Sweep stuck work",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sweep stuck work": {
+      "main": [
+        [
+          {
+            "node": "Unalerted rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unalerted rows": {
+      "main": [
+        [
+          {
+            "node": "Send alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send alert": {
+      "main": [
+        [
+          {
+            "node": "Mark alerted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "wfUnhandledError",
+    "saveDataSuccessExecution": "none"
+  }
+}

@@ -1,0 +1,12 @@
+# Local testing only: fictional demo business and a mock for Twilio, Anthropic and the alert channel.
+services:
+  postgres:
+    volumes:
+      - ./db/02-seed-demo.sh:/docker-entrypoint-initdb.d/02-seed-demo.sh:ro
+      - ./prompts:/prompts:ro
+
+  mock:
+    image: node:22-alpine
+    command: ["node", "/app/server.mjs"]
+    volumes: ["./mock:/app:ro"]
+    ports: ["127.0.0.1:4000:4000"]
